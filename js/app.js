@@ -366,13 +366,15 @@ function labels(basis, V) {
       }
     };
     if (fit()) continue;
-    // A neighbor's label covers this summit: slide it aside, keeping it over its own stem.
-    const s = shown.find(o => o.box[0] - 3 < q[0] && o.box[2] + 3 > q[0] && o.box[3] < q[1]); if (!s) continue;
-    const was = s.box[0], nx = q[0] > s.q[0] ? q[0] - 9 - s.t.w : q[0] + 9, moved = [nx, s.box[1], nx + s.t.w, s.box[3]];
-    if (nx < 6 || moved[2] > W - 6 || s.q[0] < nx + 5 || s.q[0] > moved[2] - 5) continue;
-    if (boxes.some(b => b !== s.box && hits(moved, b)) || stems.some((m, n) => shown[n] !== s && hits(moved, m))) continue;
-    s.box[0] = nx; s.box[2] = nx + s.t.w; // same array as in boxes
-    if (!fit()) { s.box[0] = was; s.box[2] = was + s.t.w; }
+    // Neighbors' labels crowd this summit: slide them aside, each still over its own stem.
+    const undo = [];
+    for (const s of shown.filter(o => o.box[0] - 6 < q[0] && o.box[2] + 6 > q[0] && o.box[1] < q[1])) {
+      const nx = q[0] > s.q[0] ? q[0] - 9 - s.t.w : q[0] + 9, moved = [nx, s.box[1], nx + s.t.w, s.box[3]];
+      if (nx < 6 || moved[2] > W - 6 || s.q[0] < nx + 5 || s.q[0] > moved[2] - 5) continue;
+      if (boxes.some(b => b !== s.box && hits(moved, b)) || stems.some((m, n) => shown[n] !== s && hits(moved, m))) continue;
+      undo.push([s, s.box[0]]); s.box[0] = nx; s.box[2] = nx + s.t.w; // same array as in boxes
+    }
+    if (undo.length && !fit()) for (const [s, x0] of undo) { s.box[0] = x0; s.box[2] = x0 + s.t.w; }
   }
   const aim = S.picked ? shown.find(s => key(s.p) === S.picked) : shown.reduce((m, s) => {
     const d = Math.abs(s.q[0] - W / 2); return d < W * 0.22 && (!m || d < m.d) ? { ...s, d } : m;
