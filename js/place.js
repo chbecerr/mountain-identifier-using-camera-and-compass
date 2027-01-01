@@ -5,7 +5,7 @@ const $ = id => document.getElementById(id);
 let L, map, resolve, dir = null, wedge, searchedAt = 0;
 
 export const DIRS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
-const NAMES = ['North', 'North-east', 'East', 'South-east', 'South', 'South-west', 'West', 'North-west'];
+const NAMES = ['North', 'Northeast', 'East', 'Southeast', 'South', 'Southwest', 'West', 'Northwest'];
 
 function setDir(d) {
   dir = d;
@@ -18,7 +18,7 @@ function drawWedge() {
   const c = map.getCenter(), reach = 40075016 * Math.cos(c.lat * RAD) / 2 ** (map.getZoom() + 8) * 95;
   const pts = [[c.lat, c.lng]];
   for (let a = -30; a <= 30; a += 6) { const [la, lo] = destination(c.lat, c.lng, dir + a, reach); pts.push([la, c.lng + ((lo - c.lng + 540) % 360) - 180]); }
-  wedge = L.polygon(pts, { color: '#16243a', weight: 2, fillColor: '#ffd23f', fillOpacity: 0.55, interactive: false }).addTo(map);
+  wedge = L.polygon(pts, { color: '#232147', weight: 2, fillColor: '#ff8f6b', fillOpacity: 0.55, interactive: false }).addTo(map);
 }
 
 for (const [i, name] of [...NAMES.entries(), [-1, 'Not sure']]) {
@@ -48,7 +48,7 @@ const say = t => { $('place-msg').textContent = t; };
 
 /** Ask for a viewpoint. Resolves to {lat, lon, dir} or null if cancelled. */
 export function askPlace({ thumb, start, dir: d = null, note }) {
-  $('placer').hidden = false; $('thumb').src = thumb; $('place-note').textContent = note;
+  $('placer').hidden = false; scrollTo(0, 0); $('thumb').src = thumb; $('place-note').textContent = note;
   $('results').replaceChildren(); $('q').value = ''; say(''); setDir(d === null ? null : (Math.round(d / 45) % 8) * 45);
   openMap(start).catch(() => say('The map didn\'t load. Type coordinates instead, such as 46.1, 7.8.'));
   return new Promise(r => { resolve = r; });

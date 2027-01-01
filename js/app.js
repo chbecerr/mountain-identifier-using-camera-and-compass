@@ -89,7 +89,7 @@ function leave(msg = '') {
   $('tuner').hidden = $('info').hidden = true; view.hidden = true; $('intro').hidden = false;
   fail(msg);
 }
-const fail = msg => { $('error').textContent = msg; };
+const fail = msg => { $('error').textContent = msg; if (msg) scrollTo(0, 0); };
 $('exit').onclick = () => leave();
 let lock = null;
 async function keepAwake() { try { lock = await navigator.wakeLock?.request('screen'); } catch {} }
@@ -158,8 +158,8 @@ async function fitPhoto(run) {
   // An unsure match is worth less than the direction the person gave.
   if (sure || place.dir === null) useFit(0); else ph.at = -1;
   run.loadMsg = '';
-  ph.verdict = sure ? 'This looks like a match. Check that the yellow line follows the ridge.'
-    : `${place.dir === null ? 'This is only a guess.' : 'Starting from the direction you gave.'} Drag the yellow line onto the mountains and use Camera width to stretch it. Pinch to zoom in.`;
+  ph.verdict = sure ? 'This looks like a match. Check that the orange line follows the ridge.'
+    : `${place.dir === null ? 'This is only a guess.' : 'Starting from the direction you gave.'} Drag the orange line onto the mountains and use Camera width to stretch it. Pinch to zoom in.`;
   alignMode(true);
 }
 function useFit(i) {
@@ -296,8 +296,8 @@ function frame(now) {
   if (S.aligning && S.skyline) {
     ctx.save(); ctx.lineJoin = 'round';
     if (V.rect) { ctx.beginPath(); ctx.rect(V.rect[0], V.rect[1], V.rect[2] - V.rect[0], V.rect[3] - V.rect[1]); ctx.clip(); }
-    ridge(basis, V, az, S.skyline); ctx.strokeStyle = 'rgb(18 28 46/.6)'; ctx.lineWidth = 5; ctx.stroke();
-    ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 2.5; ctx.stroke(); ctx.restore();
+    ridge(basis, V, az, S.skyline); ctx.strokeStyle = '#fff'; ctx.lineWidth = 6; ctx.stroke();
+    ctx.strokeStyle = '#ff8f6b'; ctx.lineWidth = 3; ctx.stroke(); ctx.restore();
   }
   labels(basis, V);
 }
@@ -329,10 +329,10 @@ function ridge(basis, V, az, line, close = false) {
 function backdrop(basis, V, az) {
   const hz = project(basis, az, 0, V)?.[1] ?? H / 2;
   const g = ctx.createLinearGradient(0, hz - H * 0.6, 0, hz);
-  g.addColorStop(0, '#5f86a8'); g.addColorStop(1, '#dfe3df');
+  g.addColorStop(0, '#8298d3'); g.addColorStop(0.55, '#c9b9dc'); g.addColorStop(1, '#ffd9c4');
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
   if (!S.sky) return;
-  ['#8ba3b7', '#64809a', '#44607a', '#2c4459'].forEach((c, i) => {
+  ['#a79cc9', '#8079b0', '#575390', '#2f2c5a'].forEach((c, i) => {
     ridge(basis, V, az, S.sky.bands[3 - i], true); ctx.fillStyle = c; ctx.fill();
   });
 }
@@ -380,16 +380,17 @@ function labels(basis, V) {
     for (const [s, x0] of undo) { s.box[0] = x0; s.box[2] = x0 + s.t.w; }
     if (q[1] - safe < 30 + 3 * (t.h + 7)) fit(true); // only when the top of the screen is the problem
   }
-  const aim = S.picked ? shown.find(s => key(s.p) === S.picked) : shown.reduce((m, s) => {
-    const d = Math.abs(s.q[0] - W / 2); return d < W * 0.22 && (!m || d < m.d) ? { ...s, d } : m;
+  const aim = S.picked ? shown.find(s => key(s.p) === S.picked) : shown.reduce((m, s, i) => {
+    // Nearest the middle wins, but a minor shoulder shouldn't outbid the famous summit beside it.
+    const away = Math.abs(s.q[0] - W / 2), d = away + i * 30; return away < W * 0.22 && (!m || d < m.d) ? { ...s, d } : m;
   }, null);
   for (const s of shown) {
     const on = aim && s.p === aim.p;
     ctx.beginPath(); ctx.moveTo(s.q[0], s.below ? s.box[1] : s.box[3]); ctx.lineTo(s.q[0], s.q[1] + (s.below ? 5 : -5));
-    ctx.strokeStyle = 'rgb(18 28 46/.55)'; ctx.lineWidth = 4; ctx.stroke();
-    ctx.strokeStyle = on ? '#ffd23f' : '#fff'; ctx.lineWidth = 1.75; ctx.stroke();
-    ctx.beginPath(); ctx.arc(s.q[0], s.q[1], 4, 0, 7); ctx.fillStyle = on ? '#ffd23f' : '#fff'; ctx.fill();
-    ctx.strokeStyle = 'rgb(18 28 46/.7)'; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.strokeStyle = 'rgb(35 33 71/.55)'; ctx.lineWidth = 4; ctx.stroke();
+    ctx.strokeStyle = on ? '#ff8f6b' : '#fff'; ctx.lineWidth = 1.75; ctx.stroke();
+    ctx.beginPath(); ctx.arc(s.q[0], s.q[1], 4, 0, 7); ctx.fillStyle = on ? '#ff8f6b' : '#fff'; ctx.fill();
+    ctx.strokeStyle = 'rgb(35 33 71/.7)'; ctx.lineWidth = 1.5; ctx.stroke();
     s.t.el.classList.toggle('on', !!on);
   }
   place(shown);
@@ -467,7 +468,7 @@ function syncSliders() {
 }
 function alignMode(on) {
   S.aligning = on; hinted = true; view.classList.toggle('aligning', on); $('tuner').hidden = !on; $('align').hidden = on; syncSliders();
-  $('tuner-text').textContent = S.photo?.verdict || 'Drag the picture until the yellow line sits on the real ridge.';
+  $('tuner-text').textContent = S.photo?.verdict || 'Drag the picture until the orange line sits on the real ridge.';
   $('next').hidden = !(S.photo?.fits.length > (S.photo?.at < 0 ? 0 : 1));
   if (on) $('info').hidden = true;
 }
@@ -478,7 +479,7 @@ $('fov').oninput = e => {
   else { fov = Math.exp(+e.target.value); store.set('fov', fov); }
 };
 $('roll').oninput = e => { S.look.roll = +e.target.value; };
-$('next').onclick = () => { const p = S.photo; p.at = (p.at + 1) % p.fits.length; useFit(p.at); $('tuner-text').textContent = `Match ${p.at + 1} of ${p.fits.length}. Keep the one where the yellow line follows the ridge.`; };
+$('next').onclick = () => { const p = S.photo; p.at = (p.at + 1) % p.fits.length; useFit(p.at); $('tuner-text').textContent = `Match ${p.at + 1} of ${p.fits.length}. Keep the one where the orange line follows the ridge.`; };
 $('move').onclick = () => {
   const ph = S.photo, p = ph.place; leave();
   choosePlace(ph, 'Move the map so the dot is where the camera was.', { lat: p.lat, lon: p.lon, zoom: p.zoom }, p.dir);

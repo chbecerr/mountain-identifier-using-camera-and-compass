@@ -1,6 +1,6 @@
 // Keeps the app, peaks and recently used terrain available without signal.
-const APP = 'app-v3', DATA = 'data-v1', TILES = 'tiles-v1', MAX_TILES = 500;
-const SHELL = ['./', 'style.css', 'js/app.js', 'js/geo.js', 'js/terrain.js', 'js/peaks.js', 'js/declination.js', 'js/exif.js', 'js/match.js', 'js/place.js', 'js/coords.js', 'vendor/leaflet.js', 'vendor/leaflet.css', 'manifest.webmanifest', 'icon.svg', 'data/index.json'];
+const APP = 'app-v4', DATA = 'data-v1', TILES = 'tiles-v1', MAX_TILES = 500;
+const SHELL = ['./', 'style.css', 'js/app.js', 'js/geo.js', 'js/terrain.js', 'js/peaks.js', 'js/declination.js', 'js/exif.js', 'js/match.js', 'js/place.js', 'js/coords.js', 'vendor/leaflet.js', 'vendor/leaflet.css', 'manifest.webmanifest', 'icon-180.png', 'icon-64.png', 'fonts/serif.woff2', 'fonts/serif-ext.woff2', 'img/hero.webp', 'img/gornergrat.webp', 'img/seattle.webp', 'img/kala.webp', 'data/index.json'];
 self.addEventListener('install', e => e.waitUntil(caches.open(APP).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil((async () => {
   for (const k of await caches.keys()) if (![APP, DATA, TILES].includes(k) && /^(app|data|tiles)-v/.test(k)) await caches.delete(k);

@@ -66,11 +66,11 @@ const ty = (lat, n) => {
 };
 
 export class Terrain {
-  constructor(fetcher = u => fetch(u)) { this.tiles = new Map(); this.fetcher = fetcher; this.failed = 0; this.wanted = 0; }
+  constructor(fetcher = u => fetch(u), levels = LEVELS) { this.levels = levels; this.tiles = new Map(); this.fetcher = fetcher; this.failed = 0; this.wanted = 0; }
 
   async load(lat, lon, onProgress = () => {}) {
     const need = new Set();
-    for (const { z, r } of LEVELS) {
+    for (const { z, r } of this.levels) {
       const n = 2 ** z, size = (40075016 * Math.cos(lat * RAD)) / n, k = Math.ceil(r / size);
       const cx = Math.floor(tx(lon, n)), cy = Math.floor(ty(lat, n));
       const fx = tx(lon, n), fy = ty(lat, n);
@@ -114,7 +114,7 @@ export class Terrain {
 
   /** Height in metres at a point dist metres from the viewer, or null. */
   height(lat, lon, dist = 0) {
-    for (const { z, r } of LEVELS) if (dist <= r) {
+    for (const { z, r } of this.levels) if (dist <= r) {
       const h = this.sample(z, lat, lon);
       if (h !== null) return h;
     }
