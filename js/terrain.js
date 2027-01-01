@@ -41,6 +41,24 @@ export async function decodeTile(buf) {
   return { w, data: out };
 }
 
+/** The public data has a few false towers, such as a 350 m wall one pixel wide in
+ *  Monterey Bay. Flatten anything that drops over 50 degrees on both sides within
+ *  two pixels, plus the thin remains next to it. Returns how many were changed. */
+export function removeSpikes({ w, data }, metresPerPixel) {
+  const run = metresPerPixel * 2, todo = [], seen = new Uint8Array(w * w); let n = 0;
+  const base = i => Math.min(Math.max(data[i - 2], data[i + 2]), Math.max(data[i - 2 * w], data[i + 2 * w]));
+  const inside = i => { const x = i % w; return x > 1 && x < w - 2 && i >= 2 * w && i < w * (w - 2); };
+  for (let i = 2 * w; i < w * (w - 2); i++) if (inside(i) && data[i] - base(i) > run * 1.2) { todo.push(i); seen[i] = 1; }
+  while (todo.length) {
+    const i = todo.pop(); data[i] = Math.min(data[i], base(i)); n++;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const k = i + dy * w + dx;
+      if (inside(k) && !seen[k] && data[k] - base(k) > run * 0.25) { seen[k] = 1; todo.push(k); }
+    }
+  }
+  return n;
+}
+
 const tx = (lon, n) => ((lon + 180) / 360) * n;
 const ty = (lat, n) => {
   const s = Math.sin(Math.max(-85, Math.min(85, lat)) * RAD);
@@ -72,7 +90,10 @@ export class Terrain {
         try {
           const r = await this.fetcher(`${BASE}/${key}.png`);
           if (!r.ok) throw new Error(r.status);
-          this.tiles.set(key, await decodeTile(await r.arrayBuffer()));
+          const tile = await decodeTile(await r.arrayBuffer()), [z, , y] = key.split('/').map(Number);
+          const c = 1 / Math.cosh(Math.PI * (1 - (2 * (y + 0.5)) / 2 ** z)); // cosine of the tile's latitude
+          removeSpikes(tile, (40075016 * c) / 2 ** z / tile.w);
+          this.tiles.set(key, tile);
         } catch { this.failed++; }
         onProgress(++done / (done + todo.length));
       }

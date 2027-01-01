@@ -308,7 +308,8 @@ function placePhoto(ph) {
   const wide = beside ? t.offsetLeft - 12 : W, room = open && !beside ? H - t.offsetHeight - 20 : H, s = Math.min(wide / ph.w, room / ph.h) * S.zoom;
   const hw = ph.w * s / 2, hh = ph.h * s / 2, mx = Math.max(0, hw - wide / 2), my = Math.max(0, hh - room / 2);
   S.pan = [Math.max(-mx, Math.min(mx, S.pan[0])), Math.max(-my, Math.min(my, S.pan[1]))];
-  const cx = wide / 2 + S.pan[0], cy = room / 2 + S.pan[1];
+  const cx = wide / 2 + S.pan[0], head = $('top').offsetTop + 120, spare = Math.max(0, room - 2 * hh);
+  const cy = Math.min(spare, Math.max(spare / 2, head)) + Math.min(hh, room / 2) + S.pan[1]; // leave room for names above
   return { f: ph.f * s, cx, cy, rect: [cx - hw, cy - hh, cx + hw, cy + hh] };
 }
 
@@ -354,34 +355,37 @@ function labels(basis, V) {
     // Two summits on the same few pixels are one mountain to the eye.
     if (shown.some(s => Math.hypot(s.q[0] - q[0], s.q[1] - q[1]) < 12)) continue;
     const t = tagFor(p), x = Math.max(6, Math.min(W - t.w - 6, q[0] - t.w / 2));
-    const fit = () => {
+    // Above the summit if there is room, otherwise hanging below it.
+    const fit = (below = false) => {
       for (let k = -1; k < 9; k++) {
-        const row = k < 0 ? t.row : k, y = q[1] - 30 - t.h - row * (t.h + 7);
-        const box = [x, y, x + t.w, y + t.h], stem = [q[0] - 2, y + t.h, q[0] + 2, q[1]];
-        if (y < safe || (panel.height && y + t.h > panel.top && x < panel.right && x + t.w > panel.left)) continue;
+        const row = k < 0 ? t.row : k, gap = 30 + row * (t.h + 7), y = below ? q[1] + gap : q[1] - gap - t.h;
+        const box = [x, y, x + t.w, y + t.h], stem = below ? [q[0] - 2, q[1], q[0] + 2, y] : [q[0] - 2, y + t.h, q[0] + 2, q[1]];
+        if (y < safe || y + t.h > H - 6 || (panel.height && y + t.h > panel.top && y < panel.bottom && x < panel.right && x + t.w > panel.left)) continue;
         const pad = [box[0] - 4, box[1] - 3, box[2] + 4, box[3] + 3];
         if (boxes.some(b => hits(pad, b) || hits(stem, b)) || stems.some(s => hits(pad, s))) continue;
-        t.row = row; boxes.push(box); stems.push(stem); shown.push({ p, q, t, box });
+        t.row = row; boxes.push(box); stems.push(stem); shown.push({ p, q, t, box, below });
         return true;
       }
     };
     if (fit()) continue;
     // Neighbors' labels crowd this summit: slide them aside, each still over its own stem.
     const undo = [];
-    for (const s of shown.filter(o => o.box[0] - 6 < q[0] && o.box[2] + 6 > q[0] && o.box[1] < q[1])) {
+    for (const s of shown.filter(o => !o.below && o.box[0] - 6 < q[0] && o.box[2] + 6 > q[0] && o.box[1] < q[1])) {
       const nx = q[0] > s.q[0] ? q[0] - 9 - s.t.w : q[0] + 9, moved = [nx, s.box[1], nx + s.t.w, s.box[3]];
       if (nx < 6 || moved[2] > W - 6 || s.q[0] < nx + 5 || s.q[0] > moved[2] - 5) continue;
       if (boxes.some(b => b !== s.box && hits(moved, b)) || stems.some((m, n) => shown[n] !== s && hits(moved, m))) continue;
       undo.push([s, s.box[0]]); s.box[0] = nx; s.box[2] = nx + s.t.w; // same array as in boxes
     }
-    if (undo.length && !fit()) for (const [s, x0] of undo) { s.box[0] = x0; s.box[2] = x0 + s.t.w; }
+    if (undo.length && fit()) continue;
+    for (const [s, x0] of undo) { s.box[0] = x0; s.box[2] = x0 + s.t.w; }
+    if (q[1] - safe < 30 + 3 * (t.h + 7)) fit(true); // only when the top of the screen is the problem
   }
   const aim = S.picked ? shown.find(s => key(s.p) === S.picked) : shown.reduce((m, s) => {
     const d = Math.abs(s.q[0] - W / 2); return d < W * 0.22 && (!m || d < m.d) ? { ...s, d } : m;
   }, null);
   for (const s of shown) {
     const on = aim && s.p === aim.p;
-    ctx.beginPath(); ctx.moveTo(s.q[0], s.box[3]); ctx.lineTo(s.q[0], s.q[1] - 5);
+    ctx.beginPath(); ctx.moveTo(s.q[0], s.below ? s.box[1] : s.box[3]); ctx.lineTo(s.q[0], s.q[1] + (s.below ? 5 : -5));
     ctx.strokeStyle = 'rgb(18 28 46/.55)'; ctx.lineWidth = 4; ctx.stroke();
     ctx.strokeStyle = on ? '#ffd23f' : '#fff'; ctx.lineWidth = 1.75; ctx.stroke();
     ctx.beginPath(); ctx.arc(s.q[0], s.q[1], 4, 0, 7); ctx.fillStyle = on ? '#ffd23f' : '#fff'; ctx.fill();

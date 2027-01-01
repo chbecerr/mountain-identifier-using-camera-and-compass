@@ -68,3 +68,11 @@ test('magnetic declination (WMM2025) is plausible', () => {
 test('peak cells wrap at the date line', () => {
   const c = cellsAround(-17, 179.5); assert.ok(c.includes('7_35') && c.includes('7_0'));
 });
+
+test('false towers in the terrain are flattened, real slopes are not', async () => {
+  const { removeSpikes } = await import('../js/terrain.js'), w = 64, at = (x, y) => y * w + x;
+  const sea = new Float32Array(w * w); for (let y = 30; y < 35; y++) sea[at(20, y)] = [115, 142, 351, 323, 129][y - 30];
+  assert.ok(removeSpikes({ w, data: sea }, 123) >= 5); assert.ok(Math.max(...sea) < 1);
+  const peak = Float32Array.from({ length: w * w }, (_, i) => Math.max(0, 3000 - 123 * Math.hypot(i % w - 32, Math.floor(i / w) - 32))); // a 45 degree cone
+  assert.equal(removeSpikes({ w, data: peak }, 123), 0);
+});
