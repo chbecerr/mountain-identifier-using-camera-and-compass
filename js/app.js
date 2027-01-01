@@ -1,0 +1,366 @@
+import { RAD, mod, angDiff, distBearing, deviceAxes, cameraBasis, lookBasis, blendBasis, project, focalPx, azOf, HeadingFuser } from './geo.js';
+import { Terrain, sharpen } from './terrain.js';
+import { loadPeaks, visiblePeaks } from './peaks.js';
+import { declination } from './declination.js';
+
+const $ = id => document.getElementById(id);
+const view = $('view'), cam = $('cam'), canvas = $('draw'), ctx = canvas.getContext('2d'), labelBox = $('labels');
+const store = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
+
+const FOV_DEFAULT = 64; // long side of a typical main phone camera's video frame
+let metric = store.get('units') ? store.get('units') === 'm' : !/-(US|LR|MM)$/.test(navigator.language || '');
+let fov = +store.get('fov') || FOV_DEFAULT;
+
+const terrain = new Terrain();
+const fresh = () => ({
+  on: false, demo: false, pos: null, decl: 0, peaks: [], sky: null, skyline: null, basis: null, lastEvt: 0, sign: 1,
+  fuser: new HeadingFuser(), absolute: false, accuracy: null, yawFix: 0, pitchFix: 0, zoom: 1, aligning: false,
+  look: { az: 0, pitch: 3 }, picked: null, stream: null, watch: null, busy: false, pending: null, loadMsg: '', warn: '', started: 0,
+});
+let S = fresh();
+
+/* ---------- starting up ---------- */
+$('start').onclick = async () => {
+  $('error').textContent = '';
+  if (!window.isSecureContext) return fail('This page needs a secure (https) address to use the camera.');
+  // iOS only shows the motion prompt if it is requested directly inside the tap.
+  const ask = window.DeviceOrientationEvent?.requestPermission;
+  const motion = ask ? DeviceOrientationEvent.requestPermission().catch(() => 'denied') : Promise.resolve('granted');
+  const video = openCamera();
+  const run = begin(false);
+  if ((await motion) !== 'granted') {
+    video.then(stop => stop?.getTracks().forEach(t => t.stop()));
+    return run === S && leave('Motion access is off, so the compass can\'t be read. Close this tab, open the page again and tap Allow.');
+  }
+  if (run !== S) return;
+  listen();
+  startLocation(run);
+  const stream = await video;
+  if (run !== S) return stream?.getTracks().forEach(t => t.stop());
+  if (stream) attach(stream); else run.warn = 'No camera access. Showing drawn terrain instead.';
+};
+
+async function openCamera() {
+  try {
+    return await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+  } catch { return null; }
+}
+function attach(stream) {
+  S.stream = stream; cam.srcObject = stream; cam.play().catch(() => {});
+}
+function startLocation(run) {
+  if (!navigator.geolocation) return leave('This browser can\'t share a location.');
+  run.loadMsg = 'Finding your location…';
+  run.watch = navigator.geolocation.watchPosition(g => {
+    if (run !== S) return;
+    const c = g.coords;
+    setPosition({ lat: c.latitude, lon: c.longitude, acc: c.accuracy, alt: c.altitude, altAcc: c.altitudeAccuracy });
+  }, e => {
+    if (run !== S || run.pos) return;
+    if (e.code === 1) leave('Location access is off, so there is no way to tell which mountains are near you. Allow it in your browser settings and try again.');
+    else run.loadMsg = 'Still looking for your location. Open sky helps.';
+  }, { enableHighAccuracy: true, maximumAge: 10000, timeout: 20000 });
+}
+for (const b of document.querySelectorAll('[data-place]')) b.onclick = () => {
+  const [lat, lon, az] = b.dataset.place.split(',').map(Number);
+  $('error').textContent = '';
+  const run = begin(true);
+  run.look.az = az; run.warn = '';
+  setPosition({ lat, lon, acc: 5 });
+};
+function begin(demo) {
+  S = fresh(); S.on = true; S.demo = demo; S.started = performance.now();
+  $('intro').hidden = true; view.hidden = false; cam.hidden = true;
+  $('align').hidden = demo;
+  resize(); requestAnimationFrame(frame); keepAwake();
+  return S;
+}
+function leave(msg = '') {
+  S.stream?.getTracks().forEach(t => t.stop());
+  if (S.watch !== null) navigator.geolocation.clearWatch(S.watch);
+  removeEventListener('deviceorientationabsolute', onOrient); removeEventListener('deviceorientation', onOrient);
+  lock?.release?.().catch(() => {}); lock = null;
+  cam.srcObject = null; S = fresh(); tags.forEach(t => t.el.remove()); tags.clear();
+  $('tuner').hidden = $('info').hidden = true; view.hidden = true; $('intro').hidden = false;
+  fail(msg);
+}
+const fail = msg => { $('error').textContent = msg; };
+$('exit').onclick = () => leave();
+let lock = null;
+async function keepAwake() { try { lock = await navigator.wakeLock?.request('screen'); } catch {} }
+document.addEventListener('visibilitychange', async () => {
+  if (document.hidden || !S.on) return;
+  keepAwake();
+  if (!S.stream) return;
+  if (S.stream.getVideoTracks()[0]?.readyState === 'live') return cam.play().catch(() => {});
+  const run = S, s = await openCamera();
+  if (run === S && s) attach(s); else s?.getTracks().forEach(t => t.stop());
+});
+
+/* ---------- where am I, what can I see ---------- */
+function setPosition(p) {
+  const old = S.pos;
+  if (old && distBearing(old.lat, old.lon, p.lat, p.lon).dist < Math.max(60, p.acc || 0)
+    && !((old.acc || 0) > 150 && p.acc < old.acc / 3)) return;
+  S.pos = p; S.pending = p;
+  S.decl = declination(p.lat, p.lon);
+  if (!S.busy) survey(S);
+}
+async function getJSON(u) { const r = await fetch(u); if (!r.ok) throw new Error(u); return r.json(); }
+
+async function survey(run) {
+  run.busy = true;
+  while (run.pending && run === S) {
+    const p = run.pending; run.pending = null;
+    try {
+      const first = !run.peaks.length;
+      if (first) run.loadMsg = 'Loading the terrain around you…';
+      const [all, failed] = await Promise.all([
+        loadPeaks(p.lat, p.lon, getJSON),
+        terrain.load(p.lat, p.lon, f => { if (first && run === S) run.loadMsg = `Loading the terrain around you… ${Math.round(f * 100)}%`; }),
+      ]);
+      if (run !== S) return;
+      let ground = terrain.height(p.lat, p.lon);
+      if (ground === null || ground < 0) ground = Math.max(ground ?? 0, p.alt ?? 0);
+      // GPS altitude is noisy, so only trust it when it is clearly above ground.
+      const up = p.alt != null && p.altAcc != null && p.altAcc < 30 && p.alt > ground + 150 ? p.alt : ground;
+      const h0 = up + 2;
+      const seen = await visiblePeaks(all, terrain, p.lat, p.lon, h0);
+      const sky = sharpen(await terrain.skylines(p.lat, p.lon, h0, 0.25), seen);
+      if (run !== S) return;
+      run.peaks = seen; run.sky = sky;
+      run.skyline = sky.bands[0].map((_, i) => Math.max(...sky.bands.map(b => b[i])));
+      run.loadMsg = failed > terrain.wanted / 4 ? 'Some terrain didn\'t load. Hidden peaks may be labeled too.'
+        : seen.length ? '' : 'No notable mountains are in view from here.';
+    } catch {
+      run.loadMsg = 'Mountain data didn\'t load. Retrying when you\'re back online.';
+      await new Promise(r => setTimeout(r, 6000));
+      run.pending ??= p;
+    }
+  }
+  run.busy = false;
+}
+
+/* ---------- compass and motion ---------- */
+function listen() {
+  addEventListener('deviceorientationabsolute', onOrient);
+  addEventListener('deviceorientation', onOrient);
+}
+function onOrient(e) {
+  if (e.alpha === null || e.beta === null || e.gamma === null) return;
+  const ios = Number.isFinite(e.webkitCompassHeading);
+  const abs = e.type === 'deviceorientationabsolute' || e.absolute === true;
+  if (abs) S.absolute = true;
+  if (!ios && !abs) return; // direction from an unknown zero is no use
+  if (!ios && S.absolute && !abs) return;
+  const now = performance.now(), dt = Math.min(0.2, (now - S.lastEvt) / 1000 || 0.016);
+  const ax = deviceAxes(e.alpha, e.beta, e.gamma);
+  let north = 0;
+  if (ios) {
+    S.accuracy = e.webkitCompassAccuracy;
+    north = S.fuser.update(ax, e.webkitCompassHeading, e.webkitCompassAccuracy, dt);
+    if (north === null) return;
+  }
+  S.north = north;
+  const angle = screen.orientation?.angle ?? window.orientation ?? 0;
+  const b = cameraBasis(ax, Math.abs(angle) % 180 === 90, S.sign);
+  S.sign = b.sign;
+  // Smooth hard when still, hardly at all when moving fast.
+  if (S.basis && now - S.lastEvt < 500) {
+    const turn = Math.acos(Math.min(1, b.fwd.reduce((s, v, i) => s + v * S.basis.fwd[i], 0))) / RAD;
+    S.basis = blendBasis(S.basis, b, Math.min(1, dt * (5 + turn * 9)));
+  } else S.basis = b;
+  S.lastEvt = now;
+}
+
+/* ---------- drawing ---------- */
+let W = 0, H = 0;
+function resize() {
+  W = innerWidth; H = innerHeight;
+  const d = Math.min(3, devicePixelRatio || 1);
+  canvas.width = W * d; canvas.height = H * d; ctx.setTransform(d, 0, 0, d, 0, 0);
+}
+addEventListener('resize', () => S.on && resize());
+
+const tags = new Map();
+const key = p => `${p.name}|${p.lat}|${p.lon}`;
+function tagFor(p) {
+  let t = tags.get(key(p));
+  if (!t) {
+    const el = document.createElement('button');
+    el.type = 'button'; el.className = 'tag'; el.textContent = p.name;
+    el.onclick = () => { S.picked = S.picked === key(p) ? null : key(p); };
+    labelBox.append(el);
+    t = { el, w: el.offsetWidth, h: el.offsetHeight, row: 0 };
+    tags.set(key(p), t);
+  }
+  return t;
+}
+const hits = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
+
+function frame(now) {
+  if (!S.on) return;
+  requestAnimationFrame(frame);
+  ctx.clearRect(0, 0, W, H);
+  const haveVideo = S.stream && cam.videoWidth > 0;
+  cam.hidden = !haveVideo;
+  if (haveVideo) cam.style.transform = `scale(${S.zoom})`;
+  const basis = S.demo ? lookBasis(S.look.az, S.look.pitch) : S.basis;
+  const V = {
+    w: W, h: H,
+    f: haveVideo ? focalPx(cam.videoWidth, cam.videoHeight, W, H, fov, S.zoom) : focalPx(16, 9, W, H, S.demo ? 64 : fov, S.zoom),
+    yaw: S.demo ? 0 : (S.north || 0) + S.decl + S.yawFix, pitch: S.demo ? 0 : S.pitchFix,
+  };
+  S.f = V.f;
+  status(now, basis);
+  if (!basis) { place([]); $('heading').textContent = '–'; return; }
+  const az = mod(azOf(basis.fwd) + V.yaw, 360);
+  $('heading').textContent = `${['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(az / 45) % 8]} ${Math.round(az) % 360}°`;
+  if (!haveVideo) backdrop(basis, V, az);
+  if (S.aligning && S.skyline) {
+    ctx.lineJoin = 'round';
+    ridge(basis, V, az, S.skyline); ctx.strokeStyle = 'rgb(18 28 46/.6)'; ctx.lineWidth = 5; ctx.stroke();
+    ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 2.5; ctx.stroke();
+  }
+  labels(basis, V);
+}
+
+/** Trace one skyline across the field of view as the current path. */
+function ridge(basis, V, az, line, close = false) {
+  const { step } = S.sky, n = line.length, span = Math.min(85, Math.atan(Math.hypot(W, H) / 2 / V.f) / RAD + 4);
+  ctx.beginPath(); let first = null, last = null;
+  for (let i = Math.floor((az - span) / step); i <= Math.ceil((az + span) / step); i++) {
+    const e = line[mod(i, n)];
+    const q = project(basis, i * step, Math.max(e, close ? -60 : -20), V);
+    if (!q) { continue; }
+    if (first) ctx.lineTo(q[0], q[1]); else { ctx.moveTo(q[0], q[1]); first = q; }
+    last = q;
+  }
+  if (close && first) { ctx.lineTo(last[0], last[1] + 4 * H); ctx.lineTo(first[0], first[1] + 4 * H); ctx.closePath(); }
+}
+function backdrop(basis, V, az) {
+  const hz = project(basis, az, 0, V)?.[1] ?? H / 2;
+  const g = ctx.createLinearGradient(0, hz - H * 0.6, 0, hz);
+  g.addColorStop(0, '#5f86a8'); g.addColorStop(1, '#dfe3df');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  if (!S.sky) return;
+  ['#8ba3b7', '#64809a', '#44607a', '#2c4459'].forEach((c, i) => {
+    ridge(basis, V, az, S.sky.bands[3 - i], true); ctx.fillStyle = c; ctx.fill();
+  });
+}
+
+function labels(basis, V) {
+  const cand = [];
+  for (const p of S.peaks) {
+    const q = project(basis, p.az, p.el, V);
+    if (q && q[0] > 6 && q[0] < W - 6 && q[1] > 60 && q[1] < H + 30) cand.push([p, q]);
+  }
+  // A tapped peak always gets its label.
+  if (S.picked) cand.sort((a, b) => (key(b[0]) === S.picked) - (key(a[0]) === S.picked));
+  const hint = $('status'), safe = hint.textContent ? hint.offsetTop + hint.offsetHeight + 6 : $('top').offsetTop + 50;
+  const panel = ($('tuner').hidden ? $('info') : $('tuner')).getBoundingClientRect();
+  const boxes = [], stems = [], shown = [], max = Math.round(7 + (W * H) / 60000);
+  for (const [p, q] of cand) {
+    if (shown.length >= max) break;
+    // Two summits on the same few pixels are one mountain to the eye.
+    if (shown.some(s => Math.hypot(s.q[0] - q[0], s.q[1] - q[1]) < 12)) continue;
+    const t = tagFor(p), x = Math.max(6, Math.min(W - t.w - 6, q[0] - t.w / 2));
+    for (let k = -1; k < 9; k++) {
+      const row = k < 0 ? t.row : k, y = q[1] - 30 - t.h - row * (t.h + 7);
+      const box = [x, y, x + t.w, y + t.h], stem = [q[0] - 2, y + t.h, q[0] + 2, q[1]];
+      if (y < safe || (panel.height && y + t.h > panel.top)) continue;
+      const pad = [box[0] - 4, box[1] - 3, box[2] + 4, box[3] + 3];
+      if (boxes.some(b => hits(pad, b) || hits(stem, b)) || stems.some(s => hits(pad, s))) continue;
+      t.row = row; boxes.push(box); stems.push(stem); shown.push({ p, q, t, box });
+      break;
+    }
+  }
+  const aim = S.picked ? shown.find(s => key(s.p) === S.picked) : shown.reduce((m, s) => {
+    const d = Math.abs(s.q[0] - W / 2); return d < W * 0.22 && (!m || d < m.d) ? { ...s, d } : m;
+  }, null);
+  for (const s of shown) {
+    const on = aim && s.p === aim.p;
+    ctx.beginPath(); ctx.moveTo(s.q[0], s.box[3]); ctx.lineTo(s.q[0], s.q[1] - 5);
+    ctx.strokeStyle = 'rgb(18 28 46/.55)'; ctx.lineWidth = 4; ctx.stroke();
+    ctx.strokeStyle = on ? '#ffd23f' : '#fff'; ctx.lineWidth = 1.75; ctx.stroke();
+    ctx.beginPath(); ctx.arc(s.q[0], s.q[1], 4, 0, 7); ctx.fillStyle = on ? '#ffd23f' : '#fff'; ctx.fill();
+    ctx.strokeStyle = 'rgb(18 28 46/.7)'; ctx.lineWidth = 1.5; ctx.stroke();
+    s.t.el.classList.toggle('on', !!on);
+  }
+  place(shown);
+  if (aim) info(aim.p); else if (!S.picked || !S.peaks.some(p => key(p) === S.picked)) $('info').hidden = true;
+}
+function place(shown) {
+  const live = new Set(shown.map(s => key(s.p)));
+  for (const s of shown) { s.t.el.style.transform = `translate(${s.box[0].toFixed(1)}px,${s.box[1].toFixed(1)}px)`; s.t.el.style.visibility = ''; }
+  for (const [k, t] of tags) if (!live.has(k)) t.el.style.visibility = 'hidden';
+  if (!shown.length && !S.picked) $('info').hidden = true;
+}
+
+const num = n => Math.round(n).toLocaleString();
+let infoKey = '';
+function info(p) {
+  $('info').hidden = S.aligning;
+  const k = key(p) + p.dist + metric; if (k === infoKey) return; infoKey = k;
+  const d = metric ? p.dist / 1000 : p.dist / 1609.344;
+  $('p-name').textContent = p.name; $('p-local').textContent = p.local || '';
+  $('p-facts').textContent = `${metric ? num(p.ele) + ' m' : num(p.ele / 0.3048) + ' ft'} high, ${d < 10 ? d.toFixed(1) : num(d)} ${metric ? 'km' : 'mi'} away`;
+  const a = $('p-link'), w = p.wiki; a.hidden = !w;
+  if (w) a.href = /^Q\d/.test(w) ? `https://www.wikidata.org/wiki/${w}`
+    : /^eQ\d/.test(w) ? `https://www.wikidata.org/wiki/Special:GoToLinkedPage/enwiki/${w.slice(1)}`
+      : `https://${w.split(':')[0]}.wikipedia.org/wiki/${encodeURIComponent(w.slice(w.indexOf(':') + 1).replace(/ /g, '_'))}`;
+}
+let hinted = false, hintFrom = 0;
+function status(now, basis) {
+  let m = S.loadMsg || S.warn;
+  if (!hinted && !m && basis && S.peaks.length) { hintFrom ||= now; if (now - hintFrom > 9000) hinted = true; }
+  if (!S.demo && !basis && now - S.started > 6000) m = 'No compass reading from this device. This needs a phone with a compass. Exit to look around from a famous viewpoint instead.';
+  else if (!m && S.accuracy > 25) m = 'The compass is unsure. Move your phone in a figure eight, away from metal.';
+  else if (!m && S.demo && !hinted) m = 'Drag to look around. Pinch or scroll to zoom.';
+  else if (!m && !S.demo && !hinted && S.peaks.length) m = 'Names a little off? Tap Align.';
+  if ($('status').textContent !== m) $('status').textContent = m;
+}
+
+/* ---------- touch ---------- */
+const fingers = new Map(); let pinch = 0;
+const setZoom = z => { S.zoom = Math.max(1, Math.min(8, z)); };
+view.addEventListener('pointerdown', e => {
+  if (e.target.closest('button,a,input,#tuner,#info')) return;
+  fingers.set(e.pointerId, [e.clientX, e.clientY]);
+  try { view.setPointerCapture(e.pointerId); } catch {}
+  S.picked = null; if (S.peaks.length) hinted = true;
+});
+view.addEventListener('pointermove', e => {
+  const old = fingers.get(e.pointerId); if (!old) return;
+  const dx = e.clientX - old[0], dy = e.clientY - old[1];
+  fingers.set(e.pointerId, [e.clientX, e.clientY]);
+  if (fingers.size === 2) {
+    const [a, b] = [...fingers.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+    if (pinch) setZoom(S.zoom * d / pinch);
+    pinch = d; return;
+  }
+  const ax = dx / S.f / RAD, ay = dy / S.f / RAD;
+  if (S.demo) { S.look.az = mod(S.look.az - ax, 360); S.look.pitch = Math.max(-40, Math.min(60, S.look.pitch + ay)); }
+  else if (S.aligning) { S.yawFix = angDiff(S.yawFix - ax, 0); S.pitchFix = Math.max(-20, Math.min(20, S.pitchFix + ay)); }
+});
+for (const t of ['pointerup', 'pointercancel']) view.addEventListener(t, e => { fingers.delete(e.pointerId); pinch = 0; });
+view.addEventListener('wheel', e => { e.preventDefault(); setZoom(S.zoom * Math.exp(-e.deltaY / 500)); }, { passive: false });
+addEventListener('keydown', e => {
+  if (!S.on || !S.demo) return;
+  const d = 4 / S.zoom;
+  if (e.key === 'ArrowLeft') S.look.az -= d; else if (e.key === 'ArrowRight') S.look.az += d;
+  else if (e.key === 'ArrowUp') S.look.pitch = Math.min(60, S.look.pitch + d / 2); else if (e.key === 'ArrowDown') S.look.pitch = Math.max(-40, S.look.pitch - d / 2);
+  else if (e.key === 'Escape') leave();
+});
+
+/* ---------- alignment and units ---------- */
+const alignMode = on => { S.aligning = on; hinted = true; $('tuner').hidden = !on; $('align').hidden = on; $('fov').value = fov; if (on) $('info').hidden = true; };
+$('align').onclick = () => alignMode(true);
+$('done').onclick = () => alignMode(false);
+$('fov').oninput = e => { fov = +e.target.value; store.set('fov', fov); };
+$('reset').onclick = () => { S.yawFix = S.pitchFix = 0; S.zoom = 1; fov = FOV_DEFAULT; store.set('fov', fov); $('fov').value = fov; };
+const showUnits = () => { $('units').textContent = metric ? 'Show feet and miles' : 'Show meters and kilometers'; };
+$('units').onclick = () => { metric = !metric; store.set('units', metric ? 'm' : 'ft'); showUnits(); };
+showUnits();
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
