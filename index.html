@@ -34,10 +34,26 @@
     <a id="p-link" target="_blank" rel="noopener">Read more</a>
   </section>
   <section id="tuner" hidden>
-    <p>Drag the picture until the yellow line sits on the real ridge.</p>
-    <label>Camera width <input id="fov" type="range" min="40" max="110" step="0.5"></label>
+    <p id="tuner-text"></p>
+    <label>Camera width <input id="fov" type="range" min="3.69" max="4.7" step="0.005"></label>
+    <label class="photo-only">Tilt <input id="roll" type="range" min="-10" max="10" step="0.1"></label>
+    <div class="row photo-only"><button id="next" type="button" class="link">Try another match</button><button id="move" type="button" class="link">Change place or direction</button></div>
     <div class="row"><button id="reset" type="button">Reset</button><button id="done" class="primary" type="button">Done</button></div>
   </section>
+</main>
+
+<main id="placer" hidden>
+  <div class="bar"><button id="place-cancel" type="button">Cancel</button><button id="place-ok" class="primary" type="button">Find mountains</button></div>
+  <div class="ask">
+    <img id="thumb" alt="Your photo">
+    <div><h2>Where was this taken?</h2><p id="place-note"></p></div>
+  </div>
+  <form id="search"><input id="q" type="search" enterkeyhint="search" autocomplete="off" aria-label="Place name or coordinates" placeholder="Place name or coordinates"><button type="submit">Search</button></form>
+  <p id="place-msg" role="status"></p>
+  <div id="results"></div>
+  <div class="mapbox"><div id="map"></div><div id="pin" aria-hidden="true"></div></div>
+  <h2 id="dir-head">Which way was the camera facing?</h2>
+  <div id="dirs" role="group" aria-labelledby="dir-head"></div>
 </main>
 
 <main id="intro">
@@ -45,9 +61,10 @@
   <div class="copy">
     <h1>Ridgeline</h1>
     <p>Point your phone at the mountains and see their names.</p>
-    <button id="start" class="primary" type="button">Open camera</button>
+    <div class="ways"><button id="start" class="primary" type="button">Open camera</button><button id="pick" class="second" type="button">Use a photo</button></div>
+    <input id="file" type="file" accept="image/*" hidden>
     <p id="error" role="alert"></p>
-    <p class="small">Uses your camera, location and compass. Video never leaves your phone. Your area's map tiles are fetched from a public server.</p>
+    <p class="small">Uses your camera, location and compass. Video and photos never leave your phone. Maps and terrain for the area, and place searches, come from public servers.</p>
     <div class="places"><span>Or look around from</span>
       <button type="button" data-place="45.9834,7.7847,262">Gornergrat</button>
       <button type="button" data-place="47.6295,-122.3599,152">Seattle</button>

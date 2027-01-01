@@ -3,7 +3,7 @@ import { RAD, destination, elevAngle } from './geo.js';
 const BASE = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium';
 export const MAX_RANGE = 250000;
 // Fine tiles close by, coarse ones far away.
-const LEVELS = [{ z: 12, r: 9000 }, { z: 10, r: 45000 }, { z: 8, r: MAX_RANGE }];
+const LEVELS = [{ z: 12, r: 9000 }, { z: 10, r: 100000 }, { z: 8, r: MAX_RANGE }];
 
 /** Minimal PNG decoder (8-bit RGB/RGBA). Going through a canvas would let
  *  colour management or anti-fingerprinting noise corrupt the heights. */

@@ -54,11 +54,13 @@ export function cameraBasis(ax, sideways, prevSign = 1) {
   return { fwd, up, right: cross(fwd, up), sign };
 }
 
-/** Camera basis from heading and pitch alone (demo mode). */
-export function lookBasis(az, pitch) {
+/** Camera basis from heading, pitch and sideways tilt (viewpoints and photos).
+ *  Positive roll lowers the right-hand side of the scene in the picture. */
+export function lookBasis(az, pitch, roll = 0) {
   const a = az * RAD, p = pitch * RAD;
   const fwd = [Math.sin(a) * Math.cos(p), Math.cos(a) * Math.cos(p), Math.sin(p)];
-  const right = [Math.cos(a), -Math.sin(a), 0];
+  const r0 = [Math.cos(a), -Math.sin(a), 0], u0 = cross(r0, fwd), c = Math.cos(roll * RAD), s = Math.sin(roll * RAD);
+  const right = r0.map((v, i) => v * c + u0[i] * s);
   return { fwd, right, up: cross(right, fwd) };
 }
 
@@ -79,7 +81,7 @@ export function project(basis, az, el, view) {
   const d = [Math.sin(a) * c, Math.cos(a) * c, Math.sin(e)];
   const z = dot(d, basis.fwd);
   if (z < 0.05) return null;
-  return [view.w / 2 + (dot(d, basis.right) / z) * view.f, view.h / 2 - (dot(d, basis.up) / z) * view.f];
+  return [(view.cx ?? view.w / 2) + (dot(d, basis.right) / z) * view.f, (view.cy ?? view.h / 2) - (dot(d, basis.up) / z) * view.f];
 }
 
 /** Focal length in CSS px for a video drawn with object-fit: cover. */
